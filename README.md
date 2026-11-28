@@ -2,6 +2,28 @@
 
 A single-header C++26 command-line argument parser built on reflection (`std::meta`).
 
+## Usage example
+
+```cpp
+#include <arguments.hpp>
+
+struct Args {
+  std::string host;
+  int port;
+  bool verbose;
+  double threshold;
+};
+
+int main(int argc, char **argv) {
+  auto args = arguments::parse_args<Args>(argc, argv);
+
+  std::println("parsed:");
+  arguments::utils::print_members(args);
+
+  return 0;
+}
+```
+
 > **Choose your language / Выберите язык:**
 > - 🇬🇧 [English](README_en.md)
 > - 🇷🇺 [Русский](README_ru.md)
