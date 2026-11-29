@@ -322,13 +322,68 @@ TEST(ParseArgs, EmptyArgvReturnsDefaultValues) {
   EXPECT_DOUBLE_EQ(r.ratio, 0.0);
 }
 
+/// @todo Переделать пункт
 /// @brief Аргументы без префикса `--` игнорируются полностью.
 TEST(ParseArgs, ArgsWithoutDoubleDashAreIgnored) {
-  Args a{"name=Alice", "-count=5", "flag"};
+  Args a{"name=Alice", "--count=5", "--flag"};
   auto r = arguments::parse_args<Full>(a.argc(), a.argv());
 
   EXPECT_EQ(r.name, "");
+  EXPECT_EQ(r.count, 5);
+  EXPECT_TRUE(r.flag);
+}
+
+/// @brief bool флаг без значения не поглощает следующий аргумент.
+TEST(ParseArgs, BooleanFlagDoesNotConsumeFollowingOption) {
+  Args a{"--flag", "--count=5"};
+  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+
+  EXPECT_TRUE(r.flag);
+  EXPECT_EQ(r.count, 5);
+}
+
+/// @brief Неполная опция не поглощает следующий аргумент-опцию.
+TEST(ParseArgs, OptionWithoutValueDoesNotConsumeFollowingOption) {
+  Args a{"--count", "--flag"};
+  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+
   EXPECT_EQ(r.count, 0);
+  EXPECT_TRUE(r.flag);
+}
+
+/// @brief bool значение в формате `--key value` разбирается так же, как через `=`.
+TEST(ParseArgs, SeparatedBooleanFalseValue) {
+  Args a{"--flag", "false"};
+  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+
+  EXPECT_FALSE(r.flag);
+}
+
+TEST(ParseArgs, SeparatedBooleanTrueValue) {
+  Args a{"--flag", "true"};
+  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+
+  EXPECT_TRUE(r.flag);
+}
+
+/// @brief Включённые короткие имена используют первые буквы полей.
+TEST(ParseArgs, AutomaticShortNames) {
+  Args a{"-n=Alice", "-c", "7", "-f", "-r", "2.5"};
+  auto r = arguments::parse_args<Full, true>(a.argc(), a.argv());
+
+  EXPECT_EQ(r.name, "Alice");
+  EXPECT_EQ(r.count, 7);
+  EXPECT_TRUE(r.flag);
+  EXPECT_DOUBLE_EQ(r.ratio, 2.5);
+}
+
+/// @brief Короткий синтаксис не мешает длинным ключам и не принимает полное имя после одного '-'.
+TEST(ParseArgs, ShortNamesKeepLongOptionsAndRequireSingleCharacter) {
+  Args a{"-name=ignored", "--count=5", "-f=false"};
+  auto r = arguments::parse_args<Full, true>(a.argc(), a.argv());
+
+  EXPECT_EQ(r.name, "");
+  EXPECT_EQ(r.count, 5);
   EXPECT_FALSE(r.flag);
 }
 

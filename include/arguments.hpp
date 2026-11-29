@@ -111,13 +111,43 @@ template <typename T> [[nodiscard]] T from_string(std::string_view sv) {
     static_assert(false, "unsupported field type");
   }
 }
+
+template <std::size_t N>
+[[nodiscard]] consteval bool short_names_unique(const std::array<std::string_view, N> &names) {
+  for (std::size_t a = 0; a < N; ++a) {
+    for (std::size_t b = a + 1; b < N; b++) {
+      if (names[a][0] == names[b][0]) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
 } // namespace detail
+
+struct ParseState {
+  enum class ArgumentType { Long, Short, Unknown };
+  enum class ArgumentKeyType { Switch, Option, KVPair, Operand, Error, Unknown };
+
+  bool isLong() {
+    return argument_type == ArgumentType::Long;
+  }
+  bool isShort() {
+    return argument_type == ArgumentType::Short;
+  }
+
+  ArgumentType argument_type = ArgumentType::Unknown;
+  ArgumentKeyType argument_key_type = ArgumentKeyType::Unknown;
+};
 
 /// @brief Разбирает аргументы командной строки и заполняет структуру T.
 ///
 /// Поддерживаемые форматы:
 /// - `--поле=значение`
 /// - `--поле значение`
+/// - `-п значение` и `-п=значение`, если `EnableShortNames` равен `true`, где `п` — первая буква
+///   имени поля.
 ///
 /// Механизм работы:
 /// 1. На этапе компиляции имена полей T собираются в `constexpr std::array` с помощью
@@ -126,12 +156,13 @@ template <typename T> [[nodiscard]] T from_string(std::string_view sv) {
 /// 3. При совпадении тип поля определяется через `std::meta::type_of`, значение конвертируется
 /// через @ref from_string и записывается в поле результата через сплайсинг `result.[:member:]`.
 ///
-/// Аргументы, не начинающиеся с `--`, игнорируются.
+/// Аргументы, не начинающиеся с `--` игнорируются; при включённом `EnableShortNames` также
+/// поддерживаются короткие имена с одним дефисом и одной буквой.
 /// Неизвестные ключи игнорируются.
 /// При дублировании ключа побеждает последнее значение.
-/// Ключ без следующего за ним значения (в конце `argv`) игнорируется.
-/// Значение, которое не удаётся разобрать как тип поля (см. @ref from_string), не приводит к
-/// завершению программы: в stderr выводится предупреждение, а поле остаётся со значением по
+/// Ключ без следующего за ним значения игнорируется, кроме bool полей: bool флаг устанавливается в
+/// `true`. Значение, которое не удаётся разобрать как тип поля (см. @ref from_string), не приводит
+/// к завершению программы: в stderr выводится предупреждение, а поле остаётся со значением по
 /// умолчанию.
 ///
 /// @tparam T Тип структуры-результата. Все поля должны поддерживаться @ref from_string.
@@ -145,43 +176,99 @@ template <typename T> [[nodiscard]] T from_string(std::string_view sv) {
 /// @warning Типы полей T должны быть поддержаны @ref from_string. Неподдерживаемый тип вызывает
 /// ошибку компиляции через `static_assert`.
 ///
-/// @todo Добавить поддержку коротких флагов (`-v`, `-p 8080`).
 /// @todo Добавить механизм обязательных полей и валидации после разбора.
 /// @todo Рассмотреть возврат `std::expected<T, std::string>` вместо исключений.
-template <typename T> [[nodiscard]] T parse_args(int argc, char **argv) {
+template <typename T, bool EnableShortNames = false>
+[[nodiscard]] T parse_args(int argc, char **argv) {
   constexpr auto names = []<std::size_t... Is>(std::index_sequence<Is...>) {
     return std::array{std::meta::identifier_of(arguments::detail::member_number<T>(Is))...};
   }(std::make_index_sequence<detail::count_fields<T>()>{});
+
+  constexpr auto short_names = []<std::size_t... Is>(std::index_sequence<Is...>) {
+    return std::array{std::meta::identifier_of(arguments::detail::member_number<T>(Is)).at(0)...};
+  }(std::make_index_sequence<detail::count_fields<T>()>{});
+
+  if constexpr (EnableShortNames) {
+    static_assert(detail::short_names_unique(names),
+                  "parse_args: два поля начинаются с одной буквы, их короткие опции конфликтуют. "
+                  "Переименуйте одно из полей или не используйте режим коротких имен.");
+  }
 
   T result{};
 
   for (int i = 1; i < argc; ++i) {
     std::string_view arg{argv[i]};
-    if (!arg.starts_with("--")) {
+
+    ParseState parse_state;
+
+    if (arg.size() > 2 and arg.starts_with("--")) {
+      parse_state.argument_type = ParseState::ArgumentType::Long;
+    }
+
+    if constexpr (EnableShortNames) {
+      if (not parse_state.isLong() and arg.size() > 1 and arg.starts_with("-")) {
+        parse_state.argument_type = ParseState::ArgumentType::Short;
+      }
+    }
+
+    if (parse_state.argument_type == ParseState::ArgumentType::Unknown) {
       continue;
     }
-    arg.remove_prefix(2);
+
+    if (parse_state.isLong()) {
+      arg.remove_prefix(2);
+    }
+
+    if constexpr (EnableShortNames) {
+      if (parse_state.isShort()) {
+        arg.remove_prefix(1);
+      }
+    }
 
     std::string_view key, value;
+    char short_key = '\0';
     if (auto eq = arg.find('='); eq != std::string_view::npos) {
+      parse_state.argument_key_type = ParseState::ArgumentKeyType::KVPair;
       key = arg.substr(0, eq);
       value = arg.substr(eq + 1);
     } else {
       key = arg;
       if (i + 1 < argc) {
-        value = std::string_view{argv[++i]};
-      } else {
-        continue;
+        std::string_view next{argv[i + 1]};
+        if (not next.starts_with("-")) {
+          value = next;
+          parse_state.argument_key_type = ParseState::ArgumentKeyType::Option;
+        }
+      }
+    }
+
+    if constexpr (EnableShortNames) {
+      if (parse_state.isShort() and key.size() == 1) {
+        short_key = key[0];
       }
     }
 
     [&]<std::size_t... Is>(std::index_sequence<Is...>) {
       (
           [&]() {
-            if (names[Is] == key) {
+            if ((names[Is] == key and
+                 parse_state.argument_type == ParseState::ArgumentType::Long) or
+                (key.size() == 1 and short_names[Is] == short_key and
+                 parse_state.argument_type == ParseState::ArgumentType::Short)) {
               using FieldType = typename[:std::meta::type_of(detail::member_number<T>(Is)):];
               try {
-                result.[:detail::member_number<T>(Is):] = detail::from_string<FieldType>(value);
+                if constexpr (std::is_same_v<FieldType, bool>) {
+                  if (parse_state.argument_key_type == ParseState::ArgumentKeyType::KVPair or
+                      parse_state.argument_key_type == ParseState::ArgumentKeyType::Option) {
+                    result.[:detail::member_number<T>(Is):] = detail::from_string<bool>(value);
+                  } else {
+                    result.[:detail::member_number<T>(Is):] = true;
+                    parse_state.argument_key_type = ParseState::ArgumentKeyType::Switch;
+                  }
+                } else if (parse_state.argument_key_type == ParseState::ArgumentKeyType::KVPair or
+                           parse_state.argument_key_type == ParseState::ArgumentKeyType::Option) {
+                  result.[:detail::member_number<T>(Is):] = detail::from_string<FieldType>(value);
+                }
               } catch (const std::exception &e) {
                 std::println(stderr, "warning: --{}={}: {}", key, value, e.what());
               }
@@ -189,6 +276,10 @@ template <typename T> [[nodiscard]] T parse_args(int argc, char **argv) {
           }(),
           ...);
     }(std::make_index_sequence<detail::count_fields<T>()>{});
+
+    if (parse_state.argument_key_type == ParseState::ArgumentKeyType::Option) {
+      i += 1;
+    }
   }
 
   return result;
