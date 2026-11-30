@@ -1,7 +1,7 @@
 #pragma once
 
 #include <array>
-#include <charconv>
+#include <expected>
 #include <format>
 #include <meta>
 #include <print>
@@ -11,7 +11,6 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
-#include <vector>
 
 namespace arguments {
 namespace detail {
@@ -22,11 +21,13 @@ namespace detail {
 /// @param what Название разбираемой сущности для текста ошибки (например, "integer").
 /// @throws std::invalid_argument если строка не разбирается целиком как T.
 /// @return Возвращает результат преобразования (значение).
-template <typename T> [[nodiscard]] T parse_number(std::string_view sv, std::string_view what) {
+template <typename T>
+[[nodiscard]] std::expected<T, std::string> parse_number(std::string_view sv,
+                                                         std::string_view what) {
   T result{};
   auto [ptr, ec] = std::from_chars(sv.data(), sv.end(), result);
   if (ec != std::errc{} or ptr != sv.end()) {
-    throw std::invalid_argument(std::format("cannot parse {}: {}", what, sv));
+    return std::unexpected(std::format("cannot parse {}: {}", what, sv));
   }
   return result;
 }
@@ -94,7 +95,7 @@ template <typename T> [[nodiscard]] consteval std::meta::info member_named(std::
 /// @throws std::invalid_argument Если строка не может быть разобрана как тип T.
 /// @warning Для целых и вещественных типов `std::from_chars` не допускает частичного разбора:
 /// строка `"12abc"` считается некорректной.
-template <typename T> [[nodiscard]] T from_string(std::string_view sv) {
+template <typename T> [[nodiscard]] std::expected<T, std::string> from_string(std::string_view sv) {
   if constexpr (std::is_same_v<T, std::string>) {
     return std::string{sv};
   } else if constexpr (std::is_same_v<T, bool>) {
@@ -104,7 +105,7 @@ template <typename T> [[nodiscard]] T from_string(std::string_view sv) {
     if (sv == "false" or sv == "False" or sv == "0" or sv == "no" or sv == "No") {
       return false;
     }
-    throw std::invalid_argument(std::format("cannot parse bool: {}", sv));
+    return std::unexpected(std::format("cannot parse bool: {}", sv));
   } else if constexpr (std::is_integral_v<T> or std::is_floating_point_v<T>) {
     return detail::parse_number<T>(sv, "value");
   } else {
@@ -177,7 +178,6 @@ struct ParseState {
 /// ошибку компиляции через `static_assert`.
 ///
 /// @todo Добавить механизм обязательных полей и валидации после разбора.
-/// @todo Рассмотреть возврат `std::expected<T, std::string>` вместо исключений.
 template <typename T, bool EnableShortNames = false>
 [[nodiscard]] T parse_args(int argc, char **argv) {
   constexpr auto names = []<std::size_t... Is>(std::index_sequence<Is...>) {
@@ -256,21 +256,25 @@ template <typename T, bool EnableShortNames = false>
                 (key.size() == 1 and short_names[Is] == short_key and
                  parse_state.argument_type == ParseState::ArgumentType::Short)) {
               using FieldType = typename[:std::meta::type_of(detail::member_number<T>(Is)):];
-              try {
-                if constexpr (std::is_same_v<FieldType, bool>) {
-                  if (parse_state.argument_key_type == ParseState::ArgumentKeyType::KVPair or
-                      parse_state.argument_key_type == ParseState::ArgumentKeyType::Option) {
-                    result.[:detail::member_number<T>(Is):] = detail::from_string<bool>(value);
+              if constexpr (std::is_same_v<FieldType, bool>) {
+                if (parse_state.argument_key_type == ParseState::ArgumentKeyType::KVPair or
+                    parse_state.argument_key_type == ParseState::ArgumentKeyType::Option) {
+                  if (const auto val = detail::from_string<FieldType>(value); val.has_value()) {
+                    result.[:detail::member_number<T>(Is):] = val.value();
                   } else {
-                    result.[:detail::member_number<T>(Is):] = true;
-                    parse_state.argument_key_type = ParseState::ArgumentKeyType::Switch;
+                    std::println(stderr, "warning: --{}={}: {}", key, value, val.error());
                   }
-                } else if (parse_state.argument_key_type == ParseState::ArgumentKeyType::KVPair or
-                           parse_state.argument_key_type == ParseState::ArgumentKeyType::Option) {
-                  result.[:detail::member_number<T>(Is):] = detail::from_string<FieldType>(value);
+                } else {
+                  result.[:detail::member_number<T>(Is):] = true;
+                  parse_state.argument_key_type = ParseState::ArgumentKeyType::Switch;
                 }
-              } catch (const std::exception &e) {
-                std::println(stderr, "warning: --{}={}: {}", key, value, e.what());
+              } else if (parse_state.argument_key_type == ParseState::ArgumentKeyType::KVPair or
+                         parse_state.argument_key_type == ParseState::ArgumentKeyType::Option) {
+                if (const auto val = detail::from_string<FieldType>(value); val.has_value()) {
+                  result.[:detail::member_number<T>(Is):] = val.value();
+                } else {
+                  std::println(stderr, "warning: --{}={}: {}", key, value, val.error());
+                }
               }
             }
           }(),

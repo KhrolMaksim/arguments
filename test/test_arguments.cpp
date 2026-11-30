@@ -165,70 +165,70 @@ TEST(MemberAccess, SpliceDoubleField) {
 
 /// @brief Строка конвертируется в `std::string` без изменений.
 TEST(FromString, String) {
-  EXPECT_EQ(arguments::detail::from_string<std::string>("hello"), "hello");
-  EXPECT_EQ(arguments::detail::from_string<std::string>(""), "");
-  EXPECT_EQ(arguments::detail::from_string<std::string>("123"), "123");
+  EXPECT_EQ(arguments::detail::from_string<std::string>("hello").value(), "hello");
+  EXPECT_EQ(arguments::detail::from_string<std::string>("").value(), "");
+  EXPECT_EQ(arguments::detail::from_string<std::string>("123").value(), "123");
 }
 
 /// @brief `"true"`, `"True"`, `"1"`, `"yes"`, `"Yes"` распознаются как `true`.
 TEST(FromString, BoolTrueValues) {
-  EXPECT_TRUE(arguments::detail::from_string<bool>("true"));
-  EXPECT_TRUE(arguments::detail::from_string<bool>("True"));
-  EXPECT_TRUE(arguments::detail::from_string<bool>("1"));
-  EXPECT_TRUE(arguments::detail::from_string<bool>("yes"));
-  EXPECT_TRUE(arguments::detail::from_string<bool>("Yes"));
+  EXPECT_TRUE(arguments::detail::from_string<bool>("true").value());
+  EXPECT_TRUE(arguments::detail::from_string<bool>("True").value());
+  EXPECT_TRUE(arguments::detail::from_string<bool>("1").value());
+  EXPECT_TRUE(arguments::detail::from_string<bool>("yes").value());
+  EXPECT_TRUE(arguments::detail::from_string<bool>("Yes").value());
 }
 
 /// @brief `"false"`, `"False"`, `"0"`, `"no"`, `"No"` распознаются как `false`.
 TEST(FromString, BoolFalseValues) {
-  EXPECT_FALSE(arguments::detail::from_string<bool>("false"));
-  EXPECT_FALSE(arguments::detail::from_string<bool>("False"));
-  EXPECT_FALSE(arguments::detail::from_string<bool>("0"));
-  EXPECT_FALSE(arguments::detail::from_string<bool>("no"));
-  EXPECT_FALSE(arguments::detail::from_string<bool>("No"));
+  EXPECT_FALSE(arguments::detail::from_string<bool>("false").value());
+  EXPECT_FALSE(arguments::detail::from_string<bool>("False").value());
+  EXPECT_FALSE(arguments::detail::from_string<bool>("0").value());
+  EXPECT_FALSE(arguments::detail::from_string<bool>("no").value());
+  EXPECT_FALSE(arguments::detail::from_string<bool>("No").value());
 }
 
 /// @brief Всё прочее, включая пустую строку, распознаются как ошибочные.
 TEST(FromString, BoolInvalidValues) {
-  EXPECT_THROW((void)arguments::detail::from_string<bool>(""), std::invalid_argument);
-  EXPECT_THROW((void)arguments::detail::from_string<bool>("maybe"), std::invalid_argument);
+  EXPECT_FALSE(arguments::detail::from_string<bool>("").has_value());
+  EXPECT_FALSE(arguments::detail::from_string<bool>("maybe").has_value());
 }
 
 /// @brief Корректные целые строки разбираются без ошибок.
 TEST(FromString, IntValidInput) {
-  EXPECT_EQ(arguments::detail::from_string<int>("0"), 0);
-  EXPECT_EQ(arguments::detail::from_string<int>("42"), 42);
-  EXPECT_EQ(arguments::detail::from_string<int>("-7"), -7);
-  EXPECT_EQ(arguments::detail::from_string<int>("2147483647"), 2147483647);
+  EXPECT_EQ(arguments::detail::from_string<int>("0").value(), 0);
+  EXPECT_EQ(arguments::detail::from_string<int>("42").value(), 42);
+  EXPECT_EQ(arguments::detail::from_string<int>("-7").value(), -7);
+  EXPECT_EQ(arguments::detail::from_string<int>("2147483647").value(), 2147483647);
 }
 
 /// @brief Частичный разбор (`"12abc"`) и нецелые строки бросают исключение.
 ///
 /// Вся строка должна быть потреблена `"12abc"` не является корректным целым.
 TEST(FromString, IntInvalidInputThrows) {
-  EXPECT_THROW((void)arguments::detail::from_string<int>("abc"), std::invalid_argument);
-  EXPECT_THROW((void)arguments::detail::from_string<int>(""), std::invalid_argument);
-  EXPECT_THROW((void)arguments::detail::from_string<int>("1.5"), std::invalid_argument);
-  EXPECT_THROW((void)arguments::detail::from_string<int>("12abc"), std::invalid_argument);
+  EXPECT_FALSE(arguments::detail::from_string<int>("abc").has_value());
+  EXPECT_FALSE(arguments::detail::from_string<int>("").has_value());
+  EXPECT_FALSE(arguments::detail::from_string<int>("1.5").has_value());
+  EXPECT_FALSE(arguments::detail::from_string<int>("12abc").has_value());
 }
 
 /// @brief Тип `long` разбирается корректно, включая отрицательные значения.
 TEST(FromString, Long) {
-  EXPECT_EQ(arguments::detail::from_string<long>("100"), 100L);
-  EXPECT_EQ(arguments::detail::from_string<long>("-1"), -1L);
+  EXPECT_EQ(arguments::detail::from_string<long>("100").value(), 100L);
+  EXPECT_EQ(arguments::detail::from_string<long>("-1").value(), -1L);
 }
 
 /// @brief Тип `double` разбирается, включая экспоненциальную запись.
 TEST(FromString, Double) {
-  EXPECT_DOUBLE_EQ(arguments::detail::from_string<double>("3.14"), 3.14);
-  EXPECT_DOUBLE_EQ(arguments::detail::from_string<double>("0.0"), 0.0);
-  EXPECT_DOUBLE_EQ(arguments::detail::from_string<double>("-1.5"), -1.5);
-  EXPECT_DOUBLE_EQ(arguments::detail::from_string<double>("1e10"), 1e10);
+  EXPECT_DOUBLE_EQ(arguments::detail::from_string<double>("3.14").value(), 3.14);
+  EXPECT_DOUBLE_EQ(arguments::detail::from_string<double>("0.0").value(), 0.0);
+  EXPECT_DOUBLE_EQ(arguments::detail::from_string<double>("-1.5").value(), -1.5);
+  EXPECT_DOUBLE_EQ(arguments::detail::from_string<double>("1e10").value(), 1e10);
 }
 
 /// @brief Тип `float` разбирается с корректным приведением.
 TEST(FromString, Float) {
-  EXPECT_FLOAT_EQ(arguments::detail::from_string<float>("1.5"), 1.5f);
+  EXPECT_FLOAT_EQ(arguments::detail::from_string<float>("1.5").value(), 1.5f);
 }
 
 /// @}
@@ -322,10 +322,9 @@ TEST(ParseArgs, EmptyArgvReturnsDefaultValues) {
   EXPECT_DOUBLE_EQ(r.ratio, 0.0);
 }
 
-/// @todo Переделать пункт
 /// @brief Аргументы без префикса `--` игнорируются полностью.
 TEST(ParseArgs, ArgsWithoutDoubleDashAreIgnored) {
-  Args a{"name=Alice", "--count=5", "--flag"};
+  Args a{"name=Alice", "--count=5", "count=64", "--flag"};
   auto r = arguments::parse_args<Full>(a.argc(), a.argv());
 
   EXPECT_EQ(r.name, "");
@@ -366,7 +365,7 @@ TEST(ParseArgs, SeparatedBooleanTrueValue) {
   EXPECT_TRUE(r.flag);
 }
 
-/// @brief Включённые короткие имена используют первые буквы полей.
+/// @brief Включенные короткие имена используют первые буквы полей.
 TEST(ParseArgs, AutomaticShortNames) {
   Args a{"-n=Alice", "-c", "7", "-f", "-r", "2.5"};
   auto r = arguments::parse_args<Full, true>(a.argc(), a.argv());
@@ -375,6 +374,17 @@ TEST(ParseArgs, AutomaticShortNames) {
   EXPECT_EQ(r.count, 7);
   EXPECT_TRUE(r.flag);
   EXPECT_DOUBLE_EQ(r.ratio, 2.5);
+}
+
+/// @brief Выключенные короткие имена не используют первые буквы полей.
+TEST(ParseArgs, DisabledShortNames) {
+  Args a{"-n=Alice", "-c", "7", "-f", "-r", "2.5"};
+  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+
+  EXPECT_EQ(r.name, "");
+  EXPECT_EQ(r.count, 0);
+  EXPECT_FALSE(r.flag);
+  EXPECT_DOUBLE_EQ(r.ratio, 0.0);
 }
 
 /// @brief Короткий синтаксис не мешает длинным ключам и не принимает полное имя после одного '-'.
