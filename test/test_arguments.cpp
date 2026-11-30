@@ -44,6 +44,11 @@ struct Integers {
   long l;
   short s;
 };
+struct OptionalFields {
+  std::optional<int> count;
+  std::optional<std::string> name;
+  std::optional<bool> enabled;
+};
 
 consteval std::size_t tuple_arity(std::meta::info t) {
   return std::meta::template_arguments_of(t).size();
@@ -156,7 +161,7 @@ TEST(MemberAccess, SpliceDoubleField) {
 /// @ingroup tests_arguments_hpp
 /// @brief `arguments::detail::from_string<T>(sv)` конвертация строки в значение типа T.
 ///
-/// Поддерживаемые типы: `std::string`, `bool`, целые, вещественные.
+/// Поддерживаемые типы: `std::string`, `bool`, целые, вещественные и `std::optional<T>`.
 /// @code
 /// int n = arguments::detail::from_string<int>("42");
 /// bool b = arguments::detail::from_string<bool>("yes"); // true
@@ -229,6 +234,26 @@ TEST(FromString, Double) {
 /// @brief Тип `float` разбирается с корректным приведением.
 TEST(FromString, Float) {
   EXPECT_FLOAT_EQ(arguments::detail::from_string<float>("1.5").value(), 1.5f);
+}
+
+/// @brief Optional оборачивает успешное преобразование базового типа.
+TEST(FromString, OptionalValue) {
+  const auto parsed_int = arguments::detail::from_string<std::optional<int>>("42");
+  ASSERT_TRUE(parsed_int.has_value());
+  ASSERT_TRUE(parsed_int->has_value());
+  EXPECT_EQ(parsed_int->value(), 42);
+
+  const auto parsed_string = arguments::detail::from_string<std::optional<std::string>>("hello");
+  ASSERT_TRUE(parsed_string.has_value());
+  ASSERT_TRUE(parsed_string->has_value());
+  EXPECT_EQ(parsed_string->value(), "hello");
+}
+
+/// @brief Ошибка преобразования базового типа сохраняется для optional.
+TEST(FromString, OptionalInvalidValue) {
+  const auto parsed = arguments::detail::from_string<std::optional<int>>("not-a-number");
+  ASSERT_FALSE(parsed.has_value());
+  EXPECT_FALSE(parsed.error().empty());
 }
 
 /// @}
@@ -460,6 +485,79 @@ TEST(ParseArgs, MixedIntegerSizes) {
   EXPECT_EQ(r.i, 10);
   EXPECT_EQ(r.l, 200L);
   EXPECT_EQ(r.s, 3);
+}
+
+/// @brief Optional поля заполняются через конвертацию базового типа.
+TEST(ParseArgs, OptionalFields) {
+  Args a{"--count=42", "--name=Alice", "--enabled=false"};
+  auto r = arguments::parse_args<OptionalFields>(a.argc(), a.argv());
+
+  ASSERT_TRUE(r.count.has_value());
+  EXPECT_EQ(r.count.value(), 42);
+  ASSERT_TRUE(r.name.has_value());
+  EXPECT_EQ(r.name.value(), "Alice");
+  ASSERT_TRUE(r.enabled.has_value());
+  EXPECT_FALSE(r.enabled.value());
+}
+
+/// @brief Optional bool-поле может задаваться как флаг без значения.
+TEST(ParseArgs, OptionalBooleanSwitch) {
+  Args a{"--enabled"};
+  auto r = arguments::parse_args<OptionalFields>(a.argc(), a.argv());
+
+  ASSERT_TRUE(r.enabled.has_value());
+  EXPECT_TRUE(r.enabled.value());
+}
+
+/// @brief Неуказанные optional поля остаются пустыми, ошибки не заполняют поле.
+TEST(ParseArgs, OptionalFieldsRemainEmptyWhenMissingOrInvalid) {
+  Args a{"--count=invalid"};
+  auto r = arguments::parse_args<OptionalFields>(a.argc(), a.argv());
+
+  EXPECT_FALSE(r.count.has_value());
+  EXPECT_FALSE(r.name.has_value());
+}
+
+/// @brief Required-режим возвращает структуру только после установки всех обычных полей.
+TEST(ParseArgs, RequiredFieldsAllProvided) {
+  Args a{"--name=Alice", "--count=7", "--flag", "--ratio=2.5"};
+  auto r = arguments::parse_args<Full, false, true>(a.argc(), a.argv());
+
+  ASSERT_TRUE(r.has_value());
+  EXPECT_EQ(r->name, "Alice");
+  EXPECT_EQ(r->count, 7);
+  EXPECT_TRUE(r->flag);
+  EXPECT_DOUBLE_EQ(r->ratio, 2.5);
+}
+
+/// @brief Required-режим сообщает имена неустановленных обычных полей.
+TEST(ParseArgs, RequiredFieldsMissing) {
+  Args a{"--name=Alice", "--count=7"};
+  auto r = arguments::parse_args<Full, false, true>(a.argc(), a.argv());
+
+  ASSERT_FALSE(r.has_value());
+  EXPECT_NE(r.error().find("flag"), std::string::npos);
+  EXPECT_NE(r.error().find("ratio"), std::string::npos);
+}
+
+/// @brief Ошибка преобразования не считается установкой обязательного поля.
+TEST(ParseArgs, RequiredFieldWithInvalidValue) {
+  Args a{"--name=Alice", "--count=invalid", "--flag", "--ratio=2.5"};
+  auto r = arguments::parse_args<Full, false, true>(a.argc(), a.argv());
+
+  ASSERT_FALSE(r.has_value());
+  EXPECT_NE(r.error().find("count"), std::string::npos);
+}
+
+/// @brief В required-режиме optional-поля могут оставаться незаданными.
+TEST(ParseArgs, RequiredFieldsIgnoreOptionalFields) {
+  Args a{};
+  auto r = arguments::parse_args<OptionalFields, false, true>(a.argc(), a.argv());
+
+  ASSERT_TRUE(r.has_value());
+  EXPECT_FALSE(r->count.has_value());
+  EXPECT_FALSE(r->name.has_value());
+  EXPECT_FALSE(r->enabled.has_value());
 }
 
 /// @}

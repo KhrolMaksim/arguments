@@ -1,9 +1,11 @@
 #pragma once
 
 #include <array>
+#include <charconv>
 #include <expected>
 #include <format>
 #include <meta>
+#include <optional>
 #include <print>
 #include <ranges>
 #include <stdexcept>
@@ -11,6 +13,7 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 namespace arguments {
 namespace detail {
@@ -79,10 +82,21 @@ template <typename T> [[nodiscard]] consteval std::meta::info member_named(std::
                                       std::ranges::to<std::vector>());
 }
 
+template <typename T> struct optional_value {
+  static constexpr bool is_optional = false;
+  using type = T;
+};
+
+template <typename T> struct optional_value<std::optional<T>> {
+  static constexpr bool is_optional = true;
+  using type = T;
+};
+
 /// @brief Конвертирует строку в значение типа T.
 ///
 /// Специализации:
 /// - `std::string` прямое конструирование из `string_view`.
+/// - `std::optional<T>` преобразует строку как `T` и оборачивает успешное значение.
 /// - `bool`
 ///     истина при значениях `"true"`, `"True"`, `"1"`, `"yes"`, `"Yes"`;
 ///     лож при значениях `"false"`, `"False"`, `"0"`, `"no"`, `"No"`.
@@ -91,12 +105,18 @@ template <typename T> [[nodiscard]] consteval std::meta::info member_named(std::
 ///
 /// @tparam T Целевой тип преобразования.
 /// @param sv Входная строка.
-/// @return T Преобразованное значение.
-/// @throws std::invalid_argument Если строка не может быть разобрана как тип T.
+/// @return `std::expected<T, std::string>` с преобразованным значением или описанием ошибки.
 /// @warning Для целых и вещественных типов `std::from_chars` не допускает частичного разбора:
 /// строка `"12abc"` считается некорректной.
 template <typename T> [[nodiscard]] std::expected<T, std::string> from_string(std::string_view sv) {
-  if constexpr (std::is_same_v<T, std::string>) {
+  if constexpr (optional_value<T>::is_optional) {
+    using ValueType = typename optional_value<T>::type;
+    const auto parsed = from_string<ValueType>(sv);
+    if (not parsed.has_value()) {
+      return std::unexpected(parsed.error());
+    }
+    return T{parsed.value()};
+  } else if constexpr (std::is_same_v<T, std::string>) {
     return std::string{sv};
   } else if constexpr (std::is_same_v<T, bool>) {
     if (sv == "true" or sv == "True" or sv == "1" or sv == "yes" or sv == "Yes") {
@@ -162,14 +182,19 @@ struct ParseState {
 /// Неизвестные ключи игнорируются.
 /// При дублировании ключа побеждает последнее значение.
 /// Ключ без следующего за ним значения игнорируется, кроме bool полей: bool флаг устанавливается в
-/// `true`. Значение, которое не удаётся разобрать как тип поля (см. @ref from_string), не приводит
-/// к завершению программы: в stderr выводится предупреждение, а поле остаётся со значением по
-/// умолчанию.
+/// `true`. Значение, которое не удаётся разобрать как тип поля (см. @ref from_string), выводит
+/// предупреждение в stderr; в required-режиме это поле также считается неустановленным.
+/// В required-режиме не-optional поля должны быть заданы корректными аргументами, иначе результатом
+/// будет ошибка `std::expected`; незаданные `std::optional` поля остаются пустыми.
 ///
 /// @tparam T Тип структуры-результата. Все поля должны поддерживаться @ref from_string.
+/// @tparam EnableShortNames Разрешить автоматические короткие имена по первой букве поля.
+/// @tparam EnableRequiredFields Возвращать ошибку, если не установлено хотя бы одно не-optional
+/// поле.
 /// @param argc Количество аргументов (из `main`).
 /// @param argv Массив строк аргументов (из `main`).
-/// @return T Заполненная структура; незаданные поля имеют значение по умолчанию.
+/// @return При `EnableRequiredFields == false` возвращает `T`; иначе возвращает
+/// `std::expected<T, std::string>` и ошибку с именами неустановленных обязательных полей.
 ///
 /// @note Поддерживаются только public-поля. Private/protected-поля не видны рефлексии, потому что
 /// используется access_context::current().
@@ -177,9 +202,9 @@ struct ParseState {
 /// @warning Типы полей T должны быть поддержаны @ref from_string. Неподдерживаемый тип вызывает
 /// ошибку компиляции через `static_assert`.
 ///
-/// @todo Добавить механизм обязательных полей и валидации после разбора.
-template <typename T, bool EnableShortNames = false>
-[[nodiscard]] T parse_args(int argc, char **argv) {
+template <typename T, bool EnableShortNames = false, bool EnableRequiredFields = false>
+[[nodiscard]] auto parse_args(int argc, char **argv)
+    -> std::conditional_t<EnableRequiredFields, std::expected<T, std::string>, T> {
   constexpr auto names = []<std::size_t... Is>(std::index_sequence<Is...>) {
     return std::array{std::meta::identifier_of(arguments::detail::member_number<T>(Is))...};
   }(std::make_index_sequence<detail::count_fields<T>()>{});
@@ -195,6 +220,7 @@ template <typename T, bool EnableShortNames = false>
   }
 
   T result{};
+  std::array<bool, detail::count_fields<T>()> field_was_set{};
 
   for (int i = 1; i < argc; ++i) {
     std::string_view arg{argv[i]};
@@ -256,22 +282,26 @@ template <typename T, bool EnableShortNames = false>
                 (key.size() == 1 and short_names[Is] == short_key and
                  parse_state.argument_type == ParseState::ArgumentType::Short)) {
               using FieldType = typename[:std::meta::type_of(detail::member_number<T>(Is)):];
-              if constexpr (std::is_same_v<FieldType, bool>) {
+              using FieldValueType = typename detail::optional_value<FieldType>::type;
+              if constexpr (std::is_same_v<FieldValueType, bool>) {
                 if (parse_state.argument_key_type == ParseState::ArgumentKeyType::KVPair or
                     parse_state.argument_key_type == ParseState::ArgumentKeyType::Option) {
                   if (const auto val = detail::from_string<FieldType>(value); val.has_value()) {
                     result.[:detail::member_number<T>(Is):] = val.value();
+                    field_was_set[Is] = true;
                   } else {
                     std::println(stderr, "warning: --{}={}: {}", key, value, val.error());
                   }
                 } else {
                   result.[:detail::member_number<T>(Is):] = true;
+                  field_was_set[Is] = true;
                   parse_state.argument_key_type = ParseState::ArgumentKeyType::Switch;
                 }
               } else if (parse_state.argument_key_type == ParseState::ArgumentKeyType::KVPair or
                          parse_state.argument_key_type == ParseState::ArgumentKeyType::Option) {
                 if (const auto val = detail::from_string<FieldType>(value); val.has_value()) {
                   result.[:detail::member_number<T>(Is):] = val.value();
+                  field_was_set[Is] = true;
                 } else {
                   std::println(stderr, "warning: --{}={}: {}", key, value, val.error());
                 }
@@ -286,7 +316,31 @@ template <typename T, bool EnableShortNames = false>
     }
   }
 
-  return result;
+  if constexpr (EnableRequiredFields) {
+    std::string missing_fields;
+    [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+      (
+          [&]() {
+            using FieldType = typename[:std::meta::type_of(detail::member_number<T>(Is)):];
+            if constexpr (not detail::optional_value<FieldType>::is_optional) {
+              if (not field_was_set[Is]) {
+                if (not missing_fields.empty()) {
+                  missing_fields += ", ";
+                }
+                missing_fields += names[Is];
+              }
+            }
+          }(),
+          ...);
+    }(std::make_index_sequence<detail::count_fields<T>()>{});
+
+    if (not missing_fields.empty()) {
+      return std::unexpected(std::format("missing required fields: {}", missing_fields));
+    }
+    return std::expected<T, std::string>{std::move(result)};
+  } else {
+    return result;
+  }
 }
 
 namespace utils {

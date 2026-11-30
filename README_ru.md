@@ -57,7 +57,7 @@ std::string, bool, целые (int, long, short, …), вещественные
   ```ini
   [wrap-git]
   url = https://github.com/KhrolMaksim/arguments.git
-  revision = v0.1.0
+  revision = v0.2.0
 ```
 
 ```meson
