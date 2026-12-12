@@ -14,8 +14,21 @@ struct Args {
 };
 
 int main(int argc, char **argv) {
-  auto args = arguments::parse_args<Args>(argc, argv);
-  
+  auto parsed = arguments::parse_args<Args>(argc, argv);
+  if (not parsed) {
+    if (parsed.error().kind == arguments::ParseError::Kind::HelpRequested) {
+      return 0;
+    }
+    for (const auto &event : parsed.error().message.errors) {
+      std::println(stderr, "{}", arguments::utils::describe(event));
+    }
+    return 2;
+  }
+  auto args = parsed->value;
+  for (const auto &warning : parsed->messages.warnings) {
+    std::println(stderr, "{}", arguments::utils::describe(warning));
+  }
+
   /// Continue working with your arguments, treating them as a standard structure
   /// ...
 
@@ -32,8 +45,9 @@ int main(int argc, char **argv) {
 ```
 
 ## Supported value types
-std::string, bool, integers (int, long, short, …), floating point
-(float, double). Other types trigger a static_assert at compile time.
+`std::string`, `bool`, integers, floating-point values, and enums. Enums accept
+enumerator names and declared underlying values; undeclared values are rejected.
+Nested structures and other unsupported field types trigger a compile-time error.
 
 ## Supported syntax
 
@@ -44,6 +58,28 @@ std::string, bool, integers (int, long, short, …), floating point
 
 Unknown keys are ignored. On duplicate keys, the last value wins. A value that
 fails to parse leaves the field at its default and prints a warning to stderr.
+Text in `name`, `required.message` and `help` annotations is limited to 1024 bytes.
+
+`parse_args<T>` returns `std::expected<ParseResult<T>, ParseError>`. A successful result contains
+the parsed structure in `value` and non-fatal events in `messages`; the library does not print
+notifications. `required{Required::MESSAGE, "..."}` adds an info event and continues parsing;
+`required{Required::ERROR}` adds an error event when the field is missing. Use
+`parse_args<T, true>` to treat warnings as an error. `utils::describe` formats events for display.
+`position{1}` binds a positional argument;
+positions must be unique and contiguous from 1. Structure annotations configure generation:
+`generate_short_names{GenerateShortNames::AUTO}` adds first-letter aliases, while explicit
+`short_name` annotations take precedence. `--help` prints all option help; when accompanied by
+option names (for example `--help --host`), it prints help only for those options.
+
+## Runnable example
+The `args_parse_example` target demonstrates annotated option names and help text,
+short options, required fields, and a working file-copy command.
+
+```sh
+meson compile -C build args_parse_example
+./build/args_parse_example --source input.txt --destination output.txt -v
+./build/args_parse_example --help
+```
 
 ## Requirements
 C++26 compiler with reflection support (std::meta).
@@ -109,8 +145,8 @@ g++-16 -std=c++26 -freflection -Ithird_party main.cpp -o myapp
 ```
 
 ## API
-- arguments::parse_args<T>(argc, argv) -> T — fill T, throw on parse errors?
-No: warnings go to stderr, field keeps its default.
+- `arguments::parse_args<T>(argc, argv)` returns `std::expected<ParseResult<T>, ParseError>`.
+- Invalid field values are returned as warnings and leave the field at its default.
 - arguments::utils::print_members(const T&) — print every field as name: value.
 
 ## Limitations

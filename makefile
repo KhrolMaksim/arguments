@@ -15,6 +15,10 @@ build:
 	@test -d $(BUILD_DIR) || meson setup $(BUILD_DIR) --buildtype=$(BUILD_TYPE)
 	meson compile -C $(BUILD_DIR)
 
+example:
+	meson compile -C $(BUILD_DIR) args_parse_example
+	./$(BUILD_DIR)/args_parse_example --help
+
 test: build
 	meson test -C $(BUILD_DIR) --print-errorlogs
 

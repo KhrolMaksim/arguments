@@ -15,7 +15,20 @@ struct Args {
 };
 
 int main(int argc, char **argv) {
-  auto args = arguments::parse_args<Args>(argc, argv);
+  auto parsed = arguments::parse_args<Args>(argc, argv);
+  if (not parsed) {
+    if (parsed.error().kind == arguments::ParseError::Kind::HelpRequested) {
+      return 0;
+    }
+    for (const auto &event : parsed.error().message.errors) {
+      std::println(stderr, "{}", arguments::utils::describe(event));
+    }
+    return 2;
+  }
+  auto args = parsed->value;
+  for (const auto &warning : parsed->messages.warnings) {
+    std::println(stderr, "{}", arguments::utils::describe(warning));
+  }
 
   /// Продолжайте работу со своими аргументами, как с обычной структурой
   /// ...
@@ -33,8 +46,9 @@ int main(int argc, char **argv) {
 ```
 
 ## Поддерживаемые типы значений
-std::string, bool, целые (int, long, short, …), вещественные
-(float, double). Прочие типы дают static_assert на этапе компиляции.
+Поддерживаются `std::string`, `bool`, целые и вещественные числа, а также enum.
+Enum принимают имя перечислителя или объявленное числовое значение; неизвестные значения
+отклоняются. Вложенные структуры и неподдерживаемые типы полей дают ошибку компиляции.
 
 | Форма	| Пример |
 |---|---|
@@ -44,6 +58,30 @@ std::string, bool, целые (int, long, short, …), вещественные
 Неизвестные ключи игнорируются. При дублировании побеждает последнее
 значение. Если значение не удаётся разобрать, поле остаётся со значением по
 умолчанию, а в stderr печатается предупреждение.
+Текст аннотаций `name`, `required.message` и `help` ограничен 1024 байтами.
+
+`parse_args<T>` возвращает `std::expected<ParseResult<T>, ParseError>`. Успешный результат
+содержит разобранную структуру в `value` и некритичные уведомления в `messages`; библиотека
+сама ничего не печатает. `required{Required::MESSAGE, "..."}` добавляет информационное
+уведомление и продолжает разбор; `required{Required::ERROR}` добавляет событие ошибки, если поле
+не задано. Вызов `parse_args<T, true>` трактует предупреждения как ошибку. `utils::describe`
+формирует стандартный текст уведомления для вывода пользователю.
+`position{1}` связывает
+поле с позиционным аргументом; номера должны быть уникальными и идти подряд от 1.
+Аннотации структуры задают режимы генерации: `generate_short_names{GenerateShortNames::AUTO}`
+добавляет короткие имена по первой букве, а явные `short_name` имеют приоритет.
+`--help` показывает все опции; с именами опций, например `--help --host`, выводится только
+справка для них.
+
+## Готовый пример
+Цель `args_parse_example` показывает аннотированные имена и справку опций,
+короткие ключи, обязательные поля и рабочее копирование файла.
+
+```sh
+meson compile -C build args_parse_example
+./build/args_parse_example --source input.txt --destination output.txt -v
+./build/args_parse_example --help
+```
 
 ## Требования
 - Компилятор C++26 с поддержкой рефлексии (std::meta).
@@ -54,10 +92,10 @@ std::string, bool, целые (int, long, short, …), вещественные
 ### Способ 1 — Meson wrap-git (рекомендуется)
 Создайте subprojects/arguments.wrap в своём проекте:
 
-  ```ini
-  [wrap-git]
-  url = https://github.com/KhrolMaksim/arguments.git
-  revision = v0.2.0
+```ini
+[wrap-git]
+url = https://github.com/KhrolMaksim/arguments.git
+revision = v0.2.0
 ```
 
 ```meson
@@ -106,9 +144,8 @@ g++-16 -std=c++26 -freflection -Ithird_party main.cpp -o myapp
 ```
 
 ## API
-- arguments::parse_args<T>(argc, argv) -> T — заполняет T. Ошибки
-разбора не прерывают программу: в stderr печатается warning, поле
-остаётся дефолтным.
+- `arguments::parse_args<T>(argc, argv)` возвращает `std::expected<ParseResult<T>, ParseError>`.
+- Некорректное значение возвращается как предупреждение, а поле сохраняет значение по умолчанию.
 
 - arguments::utils::print_members(const T&) — печатает каждое поле в
 формате имя: значение.

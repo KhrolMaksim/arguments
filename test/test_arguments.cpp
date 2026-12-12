@@ -29,25 +29,117 @@ struct Args {
   }
 };
 
+template <typename T> T parse_value(Args &args) {
+  auto parsed = arguments::parse_args<T>(args.argc(), args.argv());
+  if (not parsed) {
+    const auto &messages = parsed.error().message;
+    if (not messages.errors.empty()) {
+      throw std::runtime_error(arguments::utils::describe(messages.errors.front()));
+    }
+    if (not messages.warnings.empty()) {
+      throw std::runtime_error(arguments::utils::describe(messages.warnings.front()));
+    }
+    if (not messages.infos.empty()) {
+      throw std::runtime_error(arguments::utils::describe(messages.infos.front()));
+    }
+    throw std::runtime_error("argument parsing failed");
+  }
+  return std::move(parsed->value);
+}
+
 struct Empty {};
+
 struct Single {
   int x;
 };
+
 struct Full {
   std::string name;
   int count;
   bool flag;
   double ratio;
 };
+
+struct[[= arguments::generate_short_names{arguments::GenerateShortNames::AUTO}]]
+    FullWithShortNames {
+  std::string name;
+  int count;
+  bool flag;
+  double ratio;
+};
+
+struct[[= arguments::generate_names{arguments::GenerateNames::MANUAL}]] ManualNames {
+  [[= arguments::name{"config"}]] std::string config;
+  std::string hidden;
+};
+
+struct[[= arguments::generate_names{arguments::GenerateNames::MANUAL}]] ShortOnly {
+  [[ = arguments::short_name{'x'}, = arguments::help{"Short-only option"} ]] int value;
+};
+
+struct[[= arguments::generate_help{arguments::GenerateHelp::MANUAL}]] ManualHelp {
+  [[= arguments::help{"Visible option"}]] int documented;
+  int hidden;
+};
+
+struct[[= arguments::generate_help{arguments::GenerateHelp::OFF}]] HelpDisabled {
+  int count;
+};
+
+struct FullWithRequiredFields {
+  [[= arguments::required{arguments::Required::ERROR}]] std::string name;
+  [[= arguments::required{arguments::Required::ERROR}]] int count;
+  [[= arguments::required{arguments::Required::ERROR}]] bool flag;
+  [[= arguments::required{arguments::Required::ERROR}]] double ratio;
+};
+
+enum class Color { Red = 1, Green = 4, Blue = 9 };
+
+struct EnumField {
+  Color color{Color::Red};
+  std::optional<Color> optional_color;
+};
+
+struct MessageRequiredField {
+  [[= arguments::required{arguments::Required::MESSAGE,
+                          "Provide an input value"}]] std::string input;
+};
+
+struct[[
+  = arguments::generate_names{arguments::GenerateNames::MANUAL},
+  = arguments::generate_short_names{arguments::GenerateShortNames::AUTO}
+]] PositionedArgs {
+  [[ = arguments::position{1},
+     = arguments::required{arguments::Required::ERROR} ]] std::string input;
+  [[= arguments::position{2}]] std::optional<int> count;
+  [[ = arguments::name{"verbose"}, = arguments::short_name{'v'} ]] bool verbose{};
+};
+
 struct Integers {
   int i;
   long l;
   short s;
 };
+
 struct OptionalFields {
   std::optional<int> count;
   std::optional<std::string> name;
   std::optional<bool> enabled;
+};
+
+struct[[= arguments::generate_short_names{arguments::GenerateShortNames::AUTO}]] ArgsWithAnotation {
+  [[ = arguments::name{"input-file"},
+     = arguments::help{"Path to the input file"} ]] std::string input;
+
+  [[ = arguments::short_name{'q'}, = arguments::help{"Enable verbose logging"} ]] bool verbose =
+      false;
+
+  [[ = arguments::short_name{'w'}, = arguments::help{"Output file path"} ]] std::string output;
+
+  [[
+    = arguments::name{"max-retries"}, = arguments::short_name{'e'},
+    = arguments::help{"Maximum number of retries"}
+  ]] int retries = 3;
 };
 
 consteval std::size_t tuple_arity(std::meta::info t) {
@@ -274,7 +366,7 @@ TEST(FromString, OptionalInvalidValue) {
 /// @brief Формат `--key=value` заполняет все поля структуры.
 TEST(ParseArgs, KeyEqualsValueAllFields) {
   Args a{"--name=Alice", "--count=7", "--flag=true", "--ratio=2.5"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_EQ(r.name, "Alice");
   EXPECT_EQ(r.count, 7);
@@ -285,7 +377,7 @@ TEST(ParseArgs, KeyEqualsValueAllFields) {
 /// @brief Незаданные поля сохраняют значение по умолчанию.
 TEST(ParseArgs, KeyEqualsValuePartialFields) {
   Args a{"--count=10"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_EQ(r.name, "");
   EXPECT_EQ(r.count, 10);
@@ -296,21 +388,21 @@ TEST(ParseArgs, KeyEqualsValuePartialFields) {
 /// @brief Строковое значение с пробелом передаётся через `--key=value` без потерь.
 TEST(ParseArgs, StringValueWithSpaces) {
   Args a{"--name=hello world"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
   EXPECT_EQ(r.name, "hello world");
 }
 
 /// @brief Пустое значение через `--key=` устанавливает пустую строку.
 TEST(ParseArgs, EmptyValueViaEquals) {
   Args a{"--name="};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
   EXPECT_EQ(r.name, "");
 }
 
 /// @brief Формат `--key value` (через пробел) заполняет все поля.
 TEST(ParseArgs, SeparatedKeyValueAllFields) {
   Args a{"--name", "Bob", "--count", "3", "--flag", "1", "--ratio", "0.1"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_EQ(r.name, "Bob");
   EXPECT_EQ(r.count, 3);
@@ -321,7 +413,7 @@ TEST(ParseArgs, SeparatedKeyValueAllFields) {
 /// @brief Оба формата можно смешивать в одной командной строке.
 TEST(ParseArgs, MixedFormats) {
   Args a{"--name", "Carol", "--count=99"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_EQ(r.name, "Carol");
   EXPECT_EQ(r.count, 99);
@@ -330,7 +422,7 @@ TEST(ParseArgs, MixedFormats) {
 /// @brief Ключ в конце argv без значения игнорируется, поле не изменяется.
 TEST(ParseArgs, KeyAtEndWithoutValueIsIgnored) {
   Args a{"--count=5", "--name"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_EQ(r.count, 5);
   EXPECT_EQ(r.name, "");
@@ -339,7 +431,7 @@ TEST(ParseArgs, KeyAtEndWithoutValueIsIgnored) {
 /// @brief Пустой argv возвращает структуру со значениями по умолчанию.
 TEST(ParseArgs, EmptyArgvReturnsDefaultValues) {
   Args a{};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_EQ(r.name, "");
   EXPECT_EQ(r.count, 0);
@@ -347,10 +439,11 @@ TEST(ParseArgs, EmptyArgvReturnsDefaultValues) {
   EXPECT_DOUBLE_EQ(r.ratio, 0.0);
 }
 
-/// @brief Аргументы без префикса `--` игнорируются полностью.
+/// @brief Аргументы без указания имени игнорируются, если в структуре не объявлено ни одного
+/// позиционного поля.
 TEST(ParseArgs, ArgsWithoutDoubleDashAreIgnored) {
   Args a{"name=Alice", "--count=5", "count=64", "--flag"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_EQ(r.name, "");
   EXPECT_EQ(r.count, 5);
@@ -360,7 +453,7 @@ TEST(ParseArgs, ArgsWithoutDoubleDashAreIgnored) {
 /// @brief bool флаг без значения не поглощает следующий аргумент.
 TEST(ParseArgs, BooleanFlagDoesNotConsumeFollowingOption) {
   Args a{"--flag", "--count=5"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_TRUE(r.flag);
   EXPECT_EQ(r.count, 5);
@@ -369,7 +462,7 @@ TEST(ParseArgs, BooleanFlagDoesNotConsumeFollowingOption) {
 /// @brief Неполная опция не поглощает следующий аргумент-опцию.
 TEST(ParseArgs, OptionWithoutValueDoesNotConsumeFollowingOption) {
   Args a{"--count", "--flag"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_EQ(r.count, 0);
   EXPECT_TRUE(r.flag);
@@ -378,14 +471,14 @@ TEST(ParseArgs, OptionWithoutValueDoesNotConsumeFollowingOption) {
 /// @brief bool значение в формате `--key value` разбирается так же, как через `=`.
 TEST(ParseArgs, SeparatedBooleanFalseValue) {
   Args a{"--flag", "false"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_FALSE(r.flag);
 }
 
 TEST(ParseArgs, SeparatedBooleanTrueValue) {
   Args a{"--flag", "true"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_TRUE(r.flag);
 }
@@ -393,7 +486,7 @@ TEST(ParseArgs, SeparatedBooleanTrueValue) {
 /// @brief Включенные короткие имена используют первые буквы полей.
 TEST(ParseArgs, AutomaticShortNames) {
   Args a{"-n=Alice", "-c", "7", "-f", "-r", "2.5"};
-  auto r = arguments::parse_args<Full, true>(a.argc(), a.argv());
+  auto r = parse_value<FullWithShortNames>(a);
 
   EXPECT_EQ(r.name, "Alice");
   EXPECT_EQ(r.count, 7);
@@ -404,7 +497,7 @@ TEST(ParseArgs, AutomaticShortNames) {
 /// @brief Выключенные короткие имена не используют первые буквы полей.
 TEST(ParseArgs, DisabledShortNames) {
   Args a{"-n=Alice", "-c", "7", "-f", "-r", "2.5"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_EQ(r.name, "");
   EXPECT_EQ(r.count, 0);
@@ -412,10 +505,167 @@ TEST(ParseArgs, DisabledShortNames) {
   EXPECT_DOUBLE_EQ(r.ratio, 0.0);
 }
 
+TEST(ParseArgs, AnnotatedNamesAndShortNames) {
+  Args a{"--input-file=source.txt", "-q", "-w=result.txt", "-e=5"};
+  auto r = parse_value<ArgsWithAnotation>(a);
+
+  EXPECT_EQ(r.input, "source.txt");
+  EXPECT_TRUE(r.verbose);
+  EXPECT_EQ(r.output, "result.txt");
+  EXPECT_EQ(r.retries, 5);
+}
+
+TEST(ParseArgs, AnnotatedShortNamesOverrideAutomaticNames) {
+  Args a{"-i=source.txt", "-q", "-w=result.txt", "-e=7"};
+  auto r = parse_value<ArgsWithAnotation>(a);
+
+  EXPECT_EQ(r.input, "source.txt");
+  EXPECT_TRUE(r.verbose);
+  EXPECT_EQ(r.output, "result.txt");
+  EXPECT_EQ(r.retries, 7);
+}
+
+TEST(ParseArgs, EnumNamesAndNumericValues) {
+  Args a{"--color=Green", "--optional_color=9"};
+  auto r = parse_value<EnumField>(a);
+
+  EXPECT_EQ(r.color, Color::Green);
+  ASSERT_TRUE(r.optional_color.has_value());
+  EXPECT_EQ(*r.optional_color, Color::Blue);
+}
+
+TEST(ParseArgs, InvalidEnumLeavesDefault) {
+  Args a{"--color=2"};
+  auto r = parse_value<EnumField>(a);
+
+  EXPECT_EQ(r.color, Color::Red);
+}
+
+TEST(ParseArgs, PositionalsAndOptionsCanBeMixed) {
+  Args a{"input.txt", "--unknown=ignored", "3", "-v"};
+  auto parsed = arguments::parse_args<PositionedArgs>(a.argc(), a.argv());
+
+  ASSERT_TRUE(parsed);
+  EXPECT_EQ(parsed->value.input, "input.txt");
+  ASSERT_TRUE(parsed->value.count.has_value());
+  EXPECT_EQ(*parsed->value.count, 3);
+  EXPECT_TRUE(parsed->value.verbose);
+}
+
+TEST(ParseArgs, ManualNamesDoNotExposeUnannotatedFields) {
+  Args a{"--config=local.ini", "--hidden=ignored"};
+  auto r = parse_value<ManualNames>(a);
+
+  EXPECT_EQ(r.config, "local.ini");
+  EXPECT_TRUE(r.hidden.empty());
+}
+
+TEST(ParseArgs, ShortOnlyManualOptionAppearsInHelp) {
+  Args a{"-x=8"};
+  auto r = parse_value<ShortOnly>(a);
+  EXPECT_EQ(r.value, 8);
+
+  testing::internal::CaptureStdout();
+  arguments::print_help<ShortOnly>("test");
+  const std::string output = testing::internal::GetCapturedStdout();
+  EXPECT_NE(output.find("-x"), std::string::npos);
+  EXPECT_NE(output.find("Short-only option"), std::string::npos);
+}
+
+TEST(ParseArgs, ManualHelpShowsOnlyDocumentedFields) {
+  Args a{"--help"};
+  testing::internal::CaptureStdout();
+  auto parsed = arguments::parse_args<ManualHelp>(a.argc(), a.argv());
+  const std::string output = testing::internal::GetCapturedStdout();
+
+  ASSERT_FALSE(parsed);
+  EXPECT_NE(output.find("documented"), std::string::npos);
+  EXPECT_EQ(output.find("hidden"), std::string::npos);
+}
+
+TEST(ParseArgs, HelpCanBeDisabled) {
+  Args a{"--help", "--count=5"};
+  auto r = parse_value<HelpDisabled>(a);
+
+  EXPECT_EQ(r.count, 5);
+}
+
+TEST(ParseArgs, RequiredMessageDoesNotFailParsing) {
+  Args a{};
+  testing::internal::CaptureStderr();
+  auto parsed = arguments::parse_args<MessageRequiredField>(a.argc(), a.argv());
+  const std::string stderr_output = testing::internal::GetCapturedStderr();
+
+  ASSERT_TRUE(parsed);
+  EXPECT_TRUE(stderr_output.empty());
+  ASSERT_EQ(parsed->messages.infos.size(), 1u);
+  EXPECT_EQ(parsed->messages.infos.front().event, arguments::ParseEvent::RequiredMessage);
+  EXPECT_EQ(arguments::utils::describe(parsed->messages.infos.front()), "Provide an input value");
+}
+
+TEST(ParseArgs, InvalidValueIsReturnedAsWarningWithoutStderrOutput) {
+  Args a{"--flag=maybe"};
+  testing::internal::CaptureStderr();
+  auto parsed = arguments::parse_args<Full>(a.argc(), a.argv());
+  const std::string stderr_output = testing::internal::GetCapturedStderr();
+
+  ASSERT_TRUE(parsed);
+  EXPECT_TRUE(stderr_output.empty());
+  ASSERT_EQ(parsed->messages.warnings.size(), 1u);
+  EXPECT_EQ(parsed->messages.warnings.front().event, arguments::ParseEvent::InvalidValue);
+  EXPECT_NE(arguments::utils::describe(parsed->messages.warnings.front()).find("--flag=maybe"),
+            std::string::npos);
+}
+
+TEST(ParseArgs, WarningsCanBePromotedToErrors) {
+  Args a{"--flag=maybe"};
+  auto parsed = arguments::parse_args<Full, true>(a.argc(), a.argv());
+
+  ASSERT_FALSE(parsed);
+  EXPECT_EQ(parsed.error().kind, arguments::ParseError::Kind::WarningsAsErrors);
+  ASSERT_EQ(parsed.error().message.warnings.size(), 1u);
+  EXPECT_EQ(parsed.error().message.warnings.front().event, arguments::ParseEvent::InvalidValue);
+}
+
+TEST(ParseArgs, RequiredErrorsAndWarningsAreCollectedTogether) {
+  Args a{"--count=invalid"};
+  auto parsed = arguments::parse_args<FullWithRequiredFields>(a.argc(), a.argv());
+
+  ASSERT_FALSE(parsed);
+  EXPECT_EQ(parsed.error().kind, arguments::ParseError::Kind::RequiredMissing);
+  ASSERT_EQ(parsed.error().message.warnings.size(), 1u);
+  ASSERT_EQ(parsed.error().message.errors.size(), 4u);
+}
+
+TEST(ParseArgs, HelpWithOptionsShowsOnlySelectedOptions) {
+  Args a{"--help", "--max-retries"};
+  testing::internal::CaptureStdout();
+  auto parsed = arguments::parse_args<ArgsWithAnotation>(a.argc(), a.argv());
+  const std::string output = testing::internal::GetCapturedStdout();
+
+  ASSERT_FALSE(parsed);
+  EXPECT_EQ(parsed.error().kind, arguments::ParseError::Kind::HelpRequested);
+  ASSERT_EQ(parsed.error().message.infos.size(), 1u);
+  EXPECT_EQ(parsed.error().message.infos.front().event, arguments::ParseEvent::HelpRequested);
+  EXPECT_NE(output.find("max-retries"), std::string::npos);
+  EXPECT_EQ(output.find("input-file"), std::string::npos);
+}
+
+TEST(PrintHelp, AnnotatedNamesAndDescriptions) {
+  testing::internal::CaptureStdout();
+  arguments::print_help<ArgsWithAnotation>("test");
+  const std::string output = testing::internal::GetCapturedStdout();
+
+  EXPECT_NE(output.find("input-file"), std::string::npos);
+  EXPECT_NE(output.find("Path to the input file"), std::string::npos);
+  EXPECT_NE(output.find("max-retries"), std::string::npos);
+  EXPECT_NE(output.find("Maximum number of retries"), std::string::npos);
+}
+
 /// @brief Короткий синтаксис не мешает длинным ключам и не принимает полное имя после одного '-'.
 TEST(ParseArgs, ShortNamesKeepLongOptionsAndRequireSingleCharacter) {
   Args a{"-name=ignored", "--count=5", "-f=false"};
-  auto r = arguments::parse_args<Full, true>(a.argc(), a.argv());
+  auto r = parse_value<FullWithShortNames>(a);
 
   EXPECT_EQ(r.name, "");
   EXPECT_EQ(r.count, 5);
@@ -425,7 +675,7 @@ TEST(ParseArgs, ShortNamesKeepLongOptionsAndRequireSingleCharacter) {
 /// @brief Неизвестные ключи не вызывают ошибку и игнорируются.
 TEST(ParseArgs, UnknownKeysAreIgnored) {
   Args a{"--unknown=123", "--count=7", "--nonexistent", "xyz"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
 
   EXPECT_EQ(r.count, 7);
   EXPECT_EQ(r.name, "");
@@ -434,7 +684,7 @@ TEST(ParseArgs, UnknownKeysAreIgnored) {
 /// @brief При дублировании ключа побеждает последнее переданное значение.
 TEST(ParseArgs, DuplicateKeyLastValueWins) {
   Args a{"--count=1", "--count=2", "--count=3"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
   EXPECT_EQ(r.count, 3);
 }
 
@@ -442,7 +692,7 @@ TEST(ParseArgs, DuplicateKeyLastValueWins) {
 TEST(ParseArgs, BoolTrueVariants) {
   for (const char *val : {"true", "1", "yes"}) {
     Args a{std::string{"--flag="} + val};
-    auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+    auto r = parse_value<Full>(a);
     EXPECT_TRUE(r.flag) << "failed for value: " << val;
   }
 }
@@ -451,36 +701,35 @@ TEST(ParseArgs, BoolTrueVariants) {
 TEST(ParseArgs, BoolFalseVariants) {
   for (const char *val : {"false", "0", "no"}) {
     Args a{std::string{"--flag="} + val};
-    auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+    auto r = parse_value<Full>(a);
     EXPECT_FALSE(r.flag) << "failed for value: " << val;
   }
 }
 
 TEST(ParseArgs, InvalidBoolValueLeavesDefault) {
   Args a{"--flag=maybe"};
-  auto r = arguments::parse_args<Full>(
-      a.argc(), a.argv()); // Выполниться вывод о невозможности преобразования.
-  EXPECT_FALSE(r.flag);    // В данном случае false, так как он стандартный для типа bool.
+  auto r = parse_value<Full>(a); // Выполниться вывод о невозможности преобразования.
+  EXPECT_FALSE(r.flag);          // В данном случае false, так как он стандартный для типа bool.
 }
 
 /// @brief Отрицательные целые числа разбираются корректно.
 TEST(ParseArgs, NegativeInt) {
   Args a{"--count=-42"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
   EXPECT_EQ(r.count, -42);
 }
 
 /// @brief Отрицательные вещественные числа разбираются корректно.
 TEST(ParseArgs, NegativeDouble) {
   Args a{"--ratio=-3.14"};
-  auto r = arguments::parse_args<Full>(a.argc(), a.argv());
+  auto r = parse_value<Full>(a);
   EXPECT_DOUBLE_EQ(r.ratio, -3.14);
 }
 
 /// @brief Целые поля разных размеров (`int`, `long`, `short`) разбираются корректно.
 TEST(ParseArgs, MixedIntegerSizes) {
   Args a{"--i=10", "--l=200", "--s=3"};
-  auto r = arguments::parse_args<Integers>(a.argc(), a.argv());
+  auto r = parse_value<Integers>(a);
 
   EXPECT_EQ(r.i, 10);
   EXPECT_EQ(r.l, 200L);
@@ -490,7 +739,7 @@ TEST(ParseArgs, MixedIntegerSizes) {
 /// @brief Optional поля заполняются через конвертацию базового типа.
 TEST(ParseArgs, OptionalFields) {
   Args a{"--count=42", "--name=Alice", "--enabled=false"};
-  auto r = arguments::parse_args<OptionalFields>(a.argc(), a.argv());
+  auto r = parse_value<OptionalFields>(a);
 
   ASSERT_TRUE(r.count.has_value());
   EXPECT_EQ(r.count.value(), 42);
@@ -503,7 +752,7 @@ TEST(ParseArgs, OptionalFields) {
 /// @brief Optional bool-поле может задаваться как флаг без значения.
 TEST(ParseArgs, OptionalBooleanSwitch) {
   Args a{"--enabled"};
-  auto r = arguments::parse_args<OptionalFields>(a.argc(), a.argv());
+  auto r = parse_value<OptionalFields>(a);
 
   ASSERT_TRUE(r.enabled.has_value());
   EXPECT_TRUE(r.enabled.value());
@@ -512,52 +761,57 @@ TEST(ParseArgs, OptionalBooleanSwitch) {
 /// @brief Неуказанные optional поля остаются пустыми, ошибки не заполняют поле.
 TEST(ParseArgs, OptionalFieldsRemainEmptyWhenMissingOrInvalid) {
   Args a{"--count=invalid"};
-  auto r = arguments::parse_args<OptionalFields>(a.argc(), a.argv());
+  auto r = parse_value<OptionalFields>(a);
 
   EXPECT_FALSE(r.count.has_value());
   EXPECT_FALSE(r.name.has_value());
 }
 
-/// @brief Required-режим возвращает структуру только после установки всех обычных полей.
+/// @brief Все поля с required(ERROR) должны быть заданы.
 TEST(ParseArgs, RequiredFieldsAllProvided) {
   Args a{"--name=Alice", "--count=7", "--flag", "--ratio=2.5"};
-  auto r = arguments::parse_args<Full, false, true>(a.argc(), a.argv());
+  auto r = arguments::parse_args<FullWithRequiredFields>(a.argc(), a.argv());
 
   ASSERT_TRUE(r.has_value());
-  EXPECT_EQ(r->name, "Alice");
-  EXPECT_EQ(r->count, 7);
-  EXPECT_TRUE(r->flag);
-  EXPECT_DOUBLE_EQ(r->ratio, 2.5);
+  EXPECT_EQ(r->value.name, "Alice");
+  EXPECT_EQ(r->value.count, 7);
+  EXPECT_TRUE(r->value.flag);
+  EXPECT_DOUBLE_EQ(r->value.ratio, 2.5);
 }
 
-/// @brief Required-режим сообщает имена неустановленных обычных полей.
+/// @brief Ошибка перечисляет отсутствующие поля с required(ERROR).
 TEST(ParseArgs, RequiredFieldsMissing) {
   Args a{"--name=Alice", "--count=7"};
-  auto r = arguments::parse_args<Full, false, true>(a.argc(), a.argv());
+  auto r = arguments::parse_args<FullWithRequiredFields>(a.argc(), a.argv());
 
   ASSERT_FALSE(r.has_value());
-  EXPECT_NE(r.error().find("flag"), std::string::npos);
-  EXPECT_NE(r.error().find("ratio"), std::string::npos);
+  ASSERT_EQ(r.error().message.errors.size(), 2u);
+  EXPECT_NE(arguments::utils::describe(r.error().message.errors[0]).find("--flag"),
+            std::string::npos);
+  EXPECT_NE(arguments::utils::describe(r.error().message.errors[1]).find("--ratio"),
+            std::string::npos);
 }
 
-/// @brief Ошибка преобразования не считается установкой обязательного поля.
+/// @brief Ошибка преобразования не считается установкой поля required(ERROR).
 TEST(ParseArgs, RequiredFieldWithInvalidValue) {
   Args a{"--name=Alice", "--count=invalid", "--flag", "--ratio=2.5"};
-  auto r = arguments::parse_args<Full, false, true>(a.argc(), a.argv());
+  auto r = arguments::parse_args<FullWithRequiredFields>(a.argc(), a.argv());
 
   ASSERT_FALSE(r.has_value());
-  EXPECT_NE(r.error().find("count"), std::string::npos);
+  ASSERT_EQ(r.error().message.errors.size(), 1u);
+  EXPECT_NE(arguments::utils::describe(r.error().message.errors.front()).find("--count"),
+            std::string::npos);
 }
 
 /// @brief В required-режиме optional-поля могут оставаться незаданными.
-TEST(ParseArgs, RequiredFieldsIgnoreOptionalFields) {
+TEST(ParseArgs, OptionalFieldsMayRemainMissing) {
   Args a{};
-  auto r = arguments::parse_args<OptionalFields, false, true>(a.argc(), a.argv());
+  auto r = arguments::parse_args<OptionalFields>(a.argc(), a.argv());
 
   ASSERT_TRUE(r.has_value());
-  EXPECT_FALSE(r->count.has_value());
-  EXPECT_FALSE(r->name.has_value());
-  EXPECT_FALSE(r->enabled.has_value());
+  EXPECT_FALSE(r->value.count.has_value());
+  EXPECT_FALSE(r->value.name.has_value());
+  EXPECT_FALSE(r->value.enabled.has_value());
 }
 
 /// @}

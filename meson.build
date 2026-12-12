@@ -26,3 +26,9 @@ test_exe = executable('test_arguments',
 )
 
 test('arguments', test_exe)
+
+executable('args_parse_example',
+  'examples/args_parse.cpp',
+  dependencies: [arguments_dep],
+  build_by_default: false,
+)
