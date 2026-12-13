@@ -43,7 +43,7 @@ __Requires__ C++26 + _reflection_ (GCC 16+ with -freflection).
 ```subprojects/arguments.wrap
 [wrap-git]
 url = https://github.com/KhrolMaksim/arguments.git
-revision = v0.2.0
+revision = v0.3.0
 ```
 
 Alternatively, simply copy `include/arguments.hpp` into your project.

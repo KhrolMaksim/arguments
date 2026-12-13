@@ -93,7 +93,7 @@ Create subprojects/arguments.wrap in your project:
 ```ini
 [wrap-git]
 url = https://github.com/KhrolMaksim/arguments.git
-revision = v0.2.0
+revision = v0.3.0
 ```
 
 In your meson.build:
